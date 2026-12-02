@@ -17,6 +17,8 @@ const state = {
   profile: null,
   profiles: [],
   characters: [],
+  rooms: [],             // 自分の個室 [{id, name, created_at, members:Set<character_id>}]
+  homeTab: localStorage.getItem("chara-home-tab") || "chars",
   filters: JSON.parse(localStorage.getItem("chara-filters") || "{}"),
 };
 
@@ -27,6 +29,15 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 const safeColor = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#6b7bd6");
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("ja-JP") : "");
 const splitList = (s, re) => (s || "").split(re).map((x) => x.trim()).filter(Boolean);
+const byJa = (a, b) => a.localeCompare(b, "ja");
+
+// キャラのシステム＋URLの組（旧データ system/sheet_url にも対応）
+function sheetsOf(c) {
+  if (Array.isArray(c.sheets) && c.sheets.length) return c.sheets.filter((s) => s && s.system);
+  return c.system ? [{ system: c.system, url: c.sheet_url }] : [];
+}
+const systemsOf = (c) => sheetsOf(c).map((s) => s.system);
+const allSystems = () => [...new Set(state.characters.flatMap(systemsOf))].sort(byJa);
 
 function toast(msg, isError = false) {
   const t = document.getElementById("toast");
@@ -60,16 +71,17 @@ if (SUPABASE_URL.includes("YOUR-PROJECT-ID") || SUPABASE_ANON_KEY.includes("YOUR
   throw new Error("config.js が未設定です");
 }
 
-const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// URL の末尾に /rest/v1/ などが付いていても動くようにする
+const sb = createClient(SUPABASE_URL.replace(/\/(rest|auth|storage)\/v1\/?$/, "").replace(/\/+$/, ""), SUPABASE_ANON_KEY);
 
 let booted = false;
 sb.auth.onAuthStateChange((_event, session) => {
   const changed = !booted || session?.user?.id !== state.session?.user?.id;
   booted = true;
   state.session = session;
-  // Supabase の推奨どおり、コールバック内で直接 await せず次のタイミングで処理する
   if (changed) setTimeout(boot, 0);
 });
+window.addEventListener("hashchange", () => { if (state.profile) render(); });
 
 async function boot() {
   if (!state.session) { renderUserbox(); return renderLogin(); }
@@ -83,22 +95,38 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [p, c] = await Promise.all([
+  const [p, c, r] = await Promise.all([
     sb.from("profiles").select("id, player_name").order("player_name"),
     sb.from("characters").select("*, profiles(player_name)").order("updated_at", { ascending: false }),
+    sb.from("rooms").select("id, name, created_at, room_members(character_id, added_at)").order("created_at"),
   ]);
   if (p.error) return renderError(p.error);
   if (c.error) return renderError(c.error);
+  if (r.error) return renderError(r.error, true);
   state.profiles = p.data;
   state.characters = c.data;
-  renderList();
+  state.rooms = r.data.map((x) => ({
+    id: x.id, name: x.name, created_at: x.created_at,
+    members: new Set((x.room_members || [])
+      .sort((a, b) => a.added_at.localeCompare(b.added_at)).map((m) => m.character_id)),
+  }));
+  render();
 }
 
-function renderError(err) {
+function renderError(err, needsMigration = false) {
   console.error(err);
   $app.innerHTML = `<div class="panel narrow"><h2>エラーが起きました</h2>
     <p class="muted">${esc(err.message || err)}</p>
-    <p>Supabase の SQL（supabase/schema.sql）を実行済みか確認してください。</p></div>`;
+    <p>${needsMigration
+      ? "Supabase の SQL Editor で <code>supabase/migrations/002_sheets_and_rooms.sql</code> を実行してください。"
+      : "Supabase の SQL（supabase/schema.sql）を実行済みか確認してください。"}</p></div>`;
+}
+
+// ---------------- 画面の切り替え ----------------
+function render() {
+  const m = location.hash.match(/^#\/room\/([0-9a-f-]{36})$/i);
+  if (m) return renderRoom(m[1]);
+  renderHome();
 }
 
 // ---------------- ヘッダー ----------------
@@ -188,7 +216,39 @@ function openProfileEdit() {
   });
 }
 
-// ---------------- 一覧 ----------------
+// ---------------- カード（ホーム・個室で共通） ----------------
+function systemButtons(c, cls = "") {
+  return sheetsOf(c).map((s) => {
+    const url = safeUrl(s.url);
+    return url
+      ? `<a class="sys-btn ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="キャラシートを開く">${esc(s.system)} ↗</a>`
+      : `<span class="sys-btn nolink ${cls}" title="URL未登録">${esc(s.system)}</span>`;
+  }).join("");
+}
+
+function cardHtml(c, { removable = false } = {}) {
+  const img = imageUrl(c.image_path);
+  return `<article class="card" data-id="${c.id}" style="--accent:${safeColor(c.color)}">
+    <div class="card-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="noimg">${esc(c.name.slice(0, 1))}</span>`}
+      ${c.status && c.status !== "生存" ? `<span class="status-badge">${esc(c.status)}</span>` : ""}
+      ${!c.is_public ? `<span class="private-badge" title="非公開">🔒</span>` : ""}
+      ${removable ? `<button class="remove-btn" data-remove="${c.id}" title="この個室から外す">×</button>` : ""}</div>
+    <div class="card-body">
+      <div class="sys-list">${systemButtons(c)}</div>
+      <h3>${esc(c.name)}</h3>
+      ${c.memo ? `<p class="memo-line">${esc(c.memo)}</p>` : ""}
+      <div class="card-foot"><span class="player">👤 ${esc(c.profiles?.player_name || "")}</span></div>
+    </div></article>`;
+}
+
+function bindCards($root) {
+  $root.querySelectorAll(".card").forEach((el) => el.addEventListener("click", (e) => {
+    if (e.target.closest("a, button")) return;
+    openDetail(el.dataset.id);
+  }));
+}
+
+// ---------------- ホーム ----------------
 function saveFilters() { localStorage.setItem("chara-filters", JSON.stringify(state.filters)); }
 
 function filtered() {
@@ -196,35 +256,47 @@ function filtered() {
   const q = (f.q || "").toLowerCase();
   let list = state.characters.filter((c) =>
     (!f.player || c.owner_id === f.player) &&
-    (!f.system || c.system === f.system) &&
+    (!f.system || systemsOf(c).includes(f.system)) &&
     (!f.status || c.status === f.status) &&
-    (!q || [c.name, c.kana, c.occupation, c.catchphrase, ...(c.tags || []), ...(c.scenarios || [])]
+    (!q || [c.name, c.kana, c.occupation, c.catchphrase, c.memo, ...(c.tags || []), ...(c.scenarios || [])]
       .some((v) => (v || "").toLowerCase().includes(q))));
-  if (f.sort === "name") list = [...list].sort((a, b) => (a.kana || a.name).localeCompare(b.kana || b.name, "ja"));
+  if (f.sort === "name") list = [...list].sort((a, b) => byJa(a.kana || a.name, b.kana || b.name));
   if (f.sort === "created") list = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
   return list;
 }
 
-function renderList() {
-  const f = state.filters;
-  const systems = [...new Set(state.characters.map((c) => c.system))].sort((a, b) => a.localeCompare(b, "ja"));
-  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
-
+function renderHome() {
+  const tab = state.homeTab;
   $app.innerHTML = `
+    <nav class="home-tabs">
+      <button class="htab ${tab === "chars" ? "active" : ""}" data-tab="chars">キャラ一覧</button>
+      <button class="htab ${tab === "rooms" ? "active" : ""}" data-tab="rooms">個室 <span class="count">${state.rooms.length}</span></button>
+    </nav>
+    <div id="home-body"></div>`;
+  $app.querySelectorAll(".htab").forEach((b) => b.addEventListener("click", () => {
+    state.homeTab = b.dataset.tab; localStorage.setItem("chara-home-tab", state.homeTab); renderHome();
+  }));
+  if (tab === "rooms") renderRoomsTab(); else renderCharsTab();
+}
+
+function renderCharsTab() {
+  const f = state.filters;
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const $body = document.getElementById("home-body");
+  $body.innerHTML = `
     <section class="filters">
-      <input type="search" id="f-q" placeholder="名前・タグ・シナリオで検索" value="${esc(f.q || "")}">
+      <input type="search" id="f-q" placeholder="名前・メモ・タグで検索" value="${esc(f.q || "")}">
       <select id="f-player">${opt("", "全プレイヤー", f.player || "")}
         ${opt(state.profile.id, "自分のキャラ", f.player)}
         ${state.profiles.filter((p) => p.id !== state.profile.id).map((p) => opt(p.id, p.player_name, f.player)).join("")}
       </select>
-      <select id="f-system">${opt("", "全システム", f.system || "")}${systems.map((s) => opt(s, s, f.system)).join("")}</select>
+      <select id="f-system">${opt("", "全システム", f.system || "")}${allSystems().map((s) => opt(s, s, f.system)).join("")}</select>
       <select id="f-status">${opt("", "全ステータス", f.status || "")}${STATUSES.map((s) => opt(s, s, f.status)).join("")}</select>
       <select id="f-sort">${opt("", "更新が新しい順", f.sort || "")}${opt("created", "登録が新しい順", f.sort)}${opt("name", "名前順", f.sort)}</select>
     </section>
     <p class="muted small" id="count"></p>
     <section class="grid" id="grid"></section>`;
-
-  const bind = (id, key, ev = "change") => $app.querySelector(id).addEventListener(ev, (e) => {
+  const bind = (id, key, ev = "change") => $body.querySelector(id).addEventListener(ev, (e) => {
     state.filters[key] = e.target.value; saveFilters(); renderGrid();
   });
   bind("#f-q", "q", "input"); bind("#f-player", "player"); bind("#f-system", "system");
@@ -236,33 +308,138 @@ function renderGrid() {
   const list = filtered();
   const $grid = document.getElementById("grid");
   document.getElementById("count").textContent = `${list.length} 人 / 全 ${state.characters.length} 人`;
-  if (!list.length) {
-    $grid.innerHTML = `<p class="muted center span-all">${state.characters.length
+  $grid.innerHTML = list.length ? list.map((c) => cardHtml(c)).join("")
+    : `<p class="muted center span-all">${state.characters.length
       ? "条件に合うキャラがいません" : "まだキャラがいません。右上の「＋ キャラ登録」から追加しましょう"}</p>`;
+  bindCards($grid);
+}
+
+// ---------------- 個室一覧（ホームのタブ） ----------------
+function roomChars(room) {
+  return [...room.members].map((id) => state.characters.find((c) => c.id === id)).filter(Boolean);
+}
+
+function renderRoomsTab() {
+  const $body = document.getElementById("home-body");
+  $body.innerHTML = `
+    <p class="muted small">個室はあなただけに見えるキャラのまとめ置き場です。名前も中身も他のプレイヤーには表示されません。</p>
+    <form id="new-room" class="new-room">
+      <input name="name" maxlength="40" placeholder="新しい個室の名前（例：○○卓、継続探索者）" required>
+      <button class="btn primary">＋ 個室を作る</button>
+    </form>
+    <section class="room-grid">${state.rooms.length ? state.rooms.map((r) => {
+      const chars = roomChars(r);
+      return `<a class="room-tile" href="#/room/${r.id}">
+        <div class="room-thumbs">${chars.slice(0, 4).map((c) => {
+          const img = imageUrl(c.image_path);
+          return `<span style="--accent:${safeColor(c.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc(c.name.slice(0, 1))}</span>`;
+        }).join("") || `<span class="empty">空</span>`}</div>
+        <div class="room-name">🚪 ${esc(r.name)}</div>
+        <div class="muted small">${chars.length} 人</div></a>`;
+    }).join("") : `<p class="muted center span-all">まだ個室がありません</p>`}</section>`;
+  $body.querySelector("#new-room").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = new FormData(e.target).get("name").trim();
+    const room = await createRoom(name);
+    if (room) location.hash = `#/room/${room.id}`;
+  });
+}
+
+async function createRoom(name) {
+  if (!name) return null;
+  const { data, error } = await sb.from("rooms").insert({ name }).select("id, name, created_at").single();
+  if (error) { toast(error.message, true); return null; }
+  const room = { ...data, members: new Set() };
+  state.rooms.push(room);
+  return room;
+}
+
+// ---------------- 個室ページ ----------------
+function renderRoom(id) {
+  const room = state.rooms.find((r) => r.id === id);
+  if (!room) {
+    $app.innerHTML = `<div class="panel narrow"><h2>個室が見つかりません</h2>
+      <p class="muted">削除されたか、あなたの個室ではありません。</p><a class="btn" href="#/">ホームへ戻る</a></div>`;
     return;
   }
-  $grid.innerHTML = list.map((c) => {
-    const img = imageUrl(c.image_path);
-    const url = safeUrl(c.sheet_url);
-    return `<article class="card" data-id="${c.id}" style="--accent:${safeColor(c.color)}">
-      <div class="card-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="noimg">${esc(c.name.slice(0, 1))}</span>`}
-        ${c.status !== "生存" ? `<span class="status-badge">${esc(c.status)}</span>` : ""}
-        ${!c.is_public ? `<span class="private-badge" title="非公開">🔒</span>` : ""}</div>
-      <div class="card-body">
-        <div class="sys">${esc(c.system)}</div>
-        <h3>${esc(c.name)}</h3>
-        ${c.kana ? `<div class="kana">${esc(c.kana)}</div>` : ""}
-        ${c.catchphrase ? `<p class="catch">${esc(c.catchphrase)}</p>` : ""}
-        <div class="card-foot">
-          <span class="player">👤 ${esc(c.profiles?.player_name || "")}</span>
-          ${url ? `<a class="btn small sheet" href="${esc(url)}" target="_blank" rel="noopener noreferrer">キャラシート ↗</a>` : ""}
-        </div>
-      </div></article>`;
-  }).join("");
-  $grid.querySelectorAll(".card").forEach((el) => el.addEventListener("click", (e) => {
-    if (e.target.closest("a")) return;
-    openDetail(el.dataset.id);
+  const chars = roomChars(room);
+  $app.innerHTML = `
+    <div class="room-head">
+      <a class="btn ghost" href="#/">← ホーム</a>
+      <h2>🚪 ${esc(room.name)}</h2>
+      <span class="muted">${chars.length} 人</span>
+      <span class="spacer"></span>
+      <button class="btn ghost small" id="room-rename">名前を変更</button>
+      <button class="btn danger ghost small" id="room-delete">個室を削除</button>
+    </div>
+    <section class="grid" id="room-grid">${chars.length ? chars.map((c) => cardHtml(c, { removable: true })).join("")
+      : `<p class="muted center span-all">まだだれもいません。右下の「＋」からキャラを入れましょう</p>`}</section>
+    <button class="fab" id="room-add" title="キャラを追加">＋</button>`;
+  const $grid = document.getElementById("room-grid");
+  bindCards($grid);
+  $grid.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", async () => {
+    const { error } = await sb.from("room_members").delete().eq("room_id", room.id).eq("character_id", b.dataset.remove);
+    if (error) return toast(error.message, true);
+    room.members.delete(b.dataset.remove); renderRoom(room.id); toast("個室から外しました");
   }));
+  document.getElementById("room-add").addEventListener("click", () => openRoomPicker(room));
+  document.getElementById("room-rename").addEventListener("click", async () => {
+    const name = prompt("新しい個室の名前", room.name)?.trim();
+    if (!name || name === room.name) return;
+    const { error } = await sb.from("rooms").update({ name }).eq("id", room.id);
+    if (error) return toast(error.message, true);
+    room.name = name; renderRoom(room.id);
+  });
+  document.getElementById("room-delete").addEventListener("click", async () => {
+    if (!confirm(`個室「${room.name}」を削除します。中のキャラ自体は消えません。よろしいですか？`)) return;
+    const { error } = await sb.from("rooms").delete().eq("id", room.id);
+    if (error) return toast(error.message, true);
+    state.rooms = state.rooms.filter((r) => r.id !== room.id);
+    location.hash = "#/"; toast("個室を削除しました");
+  });
+}
+
+// 個室にキャラを追加（自分・他プレイヤーのキャラどちらも選べる）
+function openRoomPicker(room) {
+  const candidates = state.characters.filter((c) => !room.members.has(c.id));
+  openModal(`<h2>「${esc(room.name)}」にキャラを追加</h2>
+    <div class="picker-filters">
+      <input type="search" id="pk-q" placeholder="名前で検索">
+      <select id="pk-player"><option value="">全プレイヤー</option>
+        ${state.profiles.map((p) => `<option value="${p.id}">${esc(p.player_name)}${p.id === state.profile.id ? "（自分）" : ""}</option>`).join("")}</select>
+    </div>
+    <div class="picker" id="pk-list">${candidates.length ? candidates.map((c) => {
+      const img = imageUrl(c.image_path);
+      return `<label class="pick" data-owner="${c.owner_id}" data-name="${esc((c.name + " " + (c.kana || "")).toLowerCase())}">
+        <input type="checkbox" value="${c.id}">
+        <span class="pick-img" style="--accent:${safeColor(c.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc(c.name.slice(0, 1))}</span>
+        <span class="pick-text"><b>${esc(c.name)}</b><small>👤 ${esc(c.profiles?.player_name || "")}・${esc(systemsOf(c).join(" / "))}</small></span>
+      </label>`;
+    }).join("") : `<p class="muted center">追加できるキャラがいません</p>`}</div>
+    <div class="row end"><span class="muted small" id="pk-count">0 人選択中</span><span class="spacer"></span>
+      <button class="btn ghost" data-close>キャンセル</button>
+      <button class="btn primary" id="pk-add">追加する</button></div>`);
+  const $list = document.getElementById("pk-list");
+  const applyFilter = () => {
+    const q = document.getElementById("pk-q").value.toLowerCase();
+    const p = document.getElementById("pk-player").value;
+    $list.querySelectorAll(".pick").forEach((el) => {
+      el.hidden = (p && el.dataset.owner !== p) || (q && !el.dataset.name.includes(q));
+    });
+  };
+  document.getElementById("pk-q").addEventListener("input", applyFilter);
+  document.getElementById("pk-player").addEventListener("change", applyFilter);
+  $list.addEventListener("change", () => {
+    document.getElementById("pk-count").textContent = `${$list.querySelectorAll("input:checked").length} 人選択中`;
+  });
+  document.getElementById("pk-add").addEventListener("click", async () => {
+    const ids = [...$list.querySelectorAll("input:checked")].map((i) => i.value);
+    if (!ids.length) return toast("キャラを選んでください", true);
+    const { error } = await sb.from("room_members").insert(ids.map((character_id) => ({ room_id: room.id, character_id })));
+    if (error) return toast(error.message, true);
+    ids.forEach((id) => room.members.add(id));
+    closeModal(); renderRoom(room.id); toast(`${ids.length} 人を追加しました`);
+  });
 }
 
 // ---------------- 詳細 ----------------
@@ -271,32 +448,33 @@ function openDetail(id) {
   if (!c) return;
   const mine = c.owner_id === state.profile.id;
   const img = imageUrl(c.image_path);
-  const url = safeUrl(c.sheet_url);
   const rows = [["年齢", c.age], ["性別", c.gender], ["職業", c.occupation], ["身長", c.height],
     ["出身・所属", c.origin], ["ステータス", c.status]].filter(([, v]) => v);
+  const inRooms = state.rooms.filter((r) => r.members.has(c.id));
   openModal(`<div class="detail" style="--accent:${safeColor(c.color)}">
     <button class="close" data-close aria-label="閉じる">×</button>
     <div class="detail-top">
       <div class="detail-img">${img ? `<img src="${esc(img)}" alt="${esc(c.name)}">` : `<span class="noimg big">${esc(c.name.slice(0, 1))}</span>`}</div>
       <div class="detail-head">
-        <div class="sys">${esc(c.system)}</div>
         <h2>${esc(c.name)}</h2>
         ${c.kana ? `<div class="kana">${esc(c.kana)}</div>` : ""}
         <div class="player">👤 ${esc(c.profiles?.player_name || "")}${!c.is_public ? "　🔒 非公開" : ""}</div>
         ${c.catchphrase ? `<p class="catch">${esc(c.catchphrase)}</p>` : ""}
-        ${url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">キャラシートを開く ↗</a>` : `<p class="muted small">キャラシートURL未登録</p>`}
+        <div class="sys-list big">${systemButtons(c) || `<span class="muted small">システム未登録</span>`}</div>
       </div>
     </div>
     ${rows.length ? `<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
     ${c.tags?.length ? `<h4>タグ</h4><div class="chips">${c.tags.map((t) => `<button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>` : ""}
     ${c.scenarios?.length ? `<h4>通過シナリオ</h4><ul class="scenarios">${c.scenarios.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
     ${c.memo ? `<h4>メモ</h4><div class="memo">${esc(c.memo)}</div>` : ""}
+    ${inRooms.length ? `<h4>入っている個室（あなただけに表示）</h4><div class="chips">${inRooms.map((r) => `<a class="chip" href="#/room/${r.id}" data-close>🚪 ${esc(r.name)}</a>`).join("")}</div>` : ""}
     <p class="muted small dates">登録 ${fmtDate(c.created_at)}　更新 ${fmtDate(c.updated_at)}</p>
     ${mine ? `<div class="row end"><button class="btn danger ghost" id="d-del">削除</button>
       <button class="btn primary" id="d-edit">編集</button></div>` : ""}
   </div>`);
-  $modalBody.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
-    state.filters.q = b.dataset.tag; saveFilters(); closeModal(); renderList();
+  $modalBody.querySelectorAll("button.chip").forEach((b) => b.addEventListener("click", () => {
+    state.filters.q = b.dataset.tag; saveFilters(); closeModal();
+    state.homeTab = "chars"; location.hash = "#/"; renderHome();
   }));
   if (mine) {
     $modalBody.querySelector("#d-edit").addEventListener("click", () => openForm(c));
@@ -318,26 +496,48 @@ function guessSystem(url) {
   return "";
 }
 
+// システム名＋URL の1行。登録済みのシステムがあれば選択式、なければ記入式。
+function sheetRowHtml(sheet, systems) {
+  const known = sheet.system && systems.includes(sheet.system);
+  const useSelect = systems.length > 0;
+  return `<div class="sheet-row">
+    <div class="sheet-sys">
+      ${useSelect ? `<select class="sys-sel">
+        <option value="" ${sheet.system ? "" : "selected"}>システムを選択</option>
+        ${systems.map((s) => `<option value="${esc(s)}" ${s === sheet.system ? "selected" : ""}>${esc(s)}</option>`).join("")}
+        <option value="__new__" ${sheet.system && !known ? "selected" : ""}>＋ 新しいシステムを入力…</option></select>` : ""}
+      <input class="sys-new" maxlength="60" placeholder="システム名（例: クトゥルフ神話TRPG）"
+        value="${useSelect && known ? "" : esc(sheet.system || "")}" ${useSelect && (known || !sheet.system) ? "hidden" : ""}>
+    </div>
+    <input class="sys-url" type="url" placeholder="キャラシートURL（https://...）" value="${esc(sheet.url || "")}">
+    <button type="button" class="icon-btn sheet-rm" title="この行を削除">×</button>
+  </div>`;
+}
+
 function openForm(c) {
   const isNew = !c;
   c = c || { status: "生存", color: "#6b7bd6", is_public: true, tags: [], scenarios: [] };
-  // 一度登録されたシステム名は選択式に。まだ1件もなければ記入式。
-  const systems = [...new Set(state.characters.map((x) => x.system))].sort((a, b) => a.localeCompare(b, "ja"));
+  const systems = allSystems();
   const img = imageUrl(c.image_path);
   const v = (k) => esc(c[k] ?? "");
+  const sheets = sheetsOf(c).length ? sheetsOf(c) : [{ system: "", url: "" }];
+  const roomIds = new Set(state.rooms.filter((r) => c.id && r.members.has(c.id)).map((r) => r.id));
 
   openModal(`<h2>${isNew ? "キャラ登録" : "キャラ編集"}</h2>
-  <form id="cf" class="form two-col">
+  <nav class="form-tabs">
+    <button type="button" class="ftab active" data-pane="basic">基本情報</button>
+    <button type="button" class="ftab" data-pane="rooms">個室</button>
+  </nav>
+  <form id="cf" class="form" novalidate>
+   <div class="pane two-col" data-pane="basic">
     <label><span>キャラ名 <em>*</em></span><input name="name" required maxlength="60" value="${v("name")}"></label>
     <label>ふりがな<input name="kana" value="${v("kana")}"></label>
-    <label><span>システム名 <em>*</em></span>
-      ${systems.length ? `<select name="system_select" required>
-        <option value="" ${c.system ? "" : "selected"} disabled>選択してください</option>
-        ${systems.map((s) => `<option value="${esc(s)}" ${s === c.system ? "selected" : ""}>${esc(s)}</option>`).join("")}
-        <option value="__new__">＋ 新しいシステムを入力…</option></select>` : ""}
-      <input name="system" ${systems.length ? "hidden" : "required"} maxlength="60" placeholder="例: クトゥルフ神話TRPG" value="${systems.length ? "" : v("system")}">
-    </label>
-    <label>キャラシートURL<input name="sheet_url" type="url" value="${v("sheet_url")}" placeholder="https://iachara.com/view/..."></label>
+
+    <div class="full sheets-field">
+      <span class="field-label">システム名とキャラシートURL <em>*</em></span>
+      <div id="sheet-rows">${sheets.map((s) => sheetRowHtml(s, systems)).join("")}</div>
+      <button type="button" class="btn small ghost" id="sheet-add">＋ システムを追加</button>
+    </div>
 
     <div class="full image-field">
       <div class="preview" id="preview">${img ? `<img src="${esc(img)}" alt="">` : `<span class="muted small">画像なし</span>`}</div>
@@ -360,29 +560,71 @@ function openForm(c) {
     <label class="full">メモ<textarea name="memo" rows="4">${v("memo")}</textarea></label>
     <label>イメージカラー<input type="color" name="color" value="${safeColor(c.color)}"></label>
     <label class="check"><input type="checkbox" name="is_public" ${c.is_public ? "checked" : ""}> ほかのプレイヤーに公開する</label>
+   </div>
 
-    <div class="row end full">
+   <div class="pane" data-pane="rooms" hidden>
+    <p class="muted small">このキャラを入れる個室を選んでください（複数可）。個室の名前はあなたにしか表示されません。</p>
+    <div id="room-checks" class="room-checks">${roomChecksHtml(roomIds)}</div>
+    <div class="new-room">
+      <input id="new-room-name" maxlength="40" placeholder="新しい個室の名前">
+      <button type="button" class="btn small" id="new-room-btn">＋ 作成して選択</button>
+    </div>
+   </div>
+
+    <div class="row end">
       <button type="button" class="btn ghost" data-close>キャンセル</button>
       <button class="btn primary" type="submit">${isNew ? "登録" : "保存"}</button>
     </div>
   </form>`);
 
   const form = $modalBody.querySelector("#cf");
-  form.sheet_url.addEventListener("change", () => {
-    const guess = guessSystem(form.sheet_url.value);
-    if (!guess) return;
-    const sel = form.system_select;
-    if (sel && !sel.value) {
-      if ([...sel.options].some((o) => o.value === guess)) sel.value = guess;
-      else { sel.value = "__new__"; sel.dispatchEvent(new Event("change")); form.system.value = guess; }
-    } else if (!sel && !form.system.value) form.system.value = guess;
+  const $rows = form.querySelector("#sheet-rows");
+
+  // タブ切り替え
+  $modalBody.querySelectorAll(".ftab").forEach((t) => t.addEventListener("click", () => {
+    $modalBody.querySelectorAll(".ftab").forEach((x) => x.classList.toggle("active", x === t));
+    form.querySelectorAll(".pane").forEach((p) => (p.hidden = p.dataset.pane !== t.dataset.pane));
+  }));
+
+  // システム行の操作
+  form.querySelector("#sheet-add").addEventListener("click", () => {
+    $rows.insertAdjacentHTML("beforeend", sheetRowHtml({ system: "", url: "" }, allSystems()));
   });
-  form.system_select?.addEventListener("change", () => {
-    const isNewSys = form.system_select.value === "__new__";
-    form.system.hidden = !isNewSys;
-    form.system.required = isNewSys;
-    if (isNewSys) form.system.focus();
+  $rows.addEventListener("click", (e) => {
+    const rm = e.target.closest(".sheet-rm");
+    if (!rm) return;
+    if ($rows.children.length > 1) rm.closest(".sheet-row").remove();
+    else rm.closest(".sheet-row").querySelectorAll("input").forEach((i) => (i.value = ""));
   });
+  $rows.addEventListener("change", (e) => {
+    const row = e.target.closest(".sheet-row");
+    const sel = row.querySelector(".sys-sel"), nu = row.querySelector(".sys-new");
+    if (e.target === sel) {
+      nu.hidden = sel.value !== "__new__";
+      if (!nu.hidden) nu.focus();
+    }
+    if (e.target.classList.contains("sys-url")) {
+      const guess = guessSystem(e.target.value);
+      if (!guess) return;
+      if (sel && !sel.value) {
+        if ([...sel.options].some((o) => o.value === guess)) sel.value = guess;
+        else { sel.value = "__new__"; nu.hidden = false; nu.value = guess; }
+      } else if (!sel && !nu.value) nu.value = guess;
+    }
+  });
+
+  // 個室タブ
+  form.querySelector("#new-room-btn").addEventListener("click", async () => {
+    const $name = form.querySelector("#new-room-name");
+    const room = await createRoom($name.value.trim());
+    if (!room) return;
+    $name.value = "";
+    const checked = new Set([...form.querySelectorAll("#room-checks input:checked")].map((i) => i.value));
+    checked.add(room.id);
+    form.querySelector("#room-checks").innerHTML = roomChecksHtml(checked);
+    toast(`個室「${room.name}」を作りました`);
+  });
+
   form.image.addEventListener("change", () => {
     const file = form.image.files[0];
     if (file) document.getElementById("preview").innerHTML = `<img src="${URL.createObjectURL(file)}" alt="">`;
@@ -393,7 +635,7 @@ function openForm(c) {
     const btn = form.querySelector("button[type=submit]");
     btn.disabled = true; btn.textContent = "保存中…";
     try {
-      await saveChara(c, isNew, form);
+      await saveChara(c, isNew, form, roomIds);
       closeModal(); toast(isNew ? "登録しました" : "保存しました"); await loadAll();
     } catch (err) {
       console.error(err); toast(err.message || String(err), true);
@@ -402,18 +644,41 @@ function openForm(c) {
   });
 }
 
-async function saveChara(c, isNew, form) {
+function roomChecksHtml(checkedIds) {
+  return state.rooms.length
+    ? state.rooms.map((r) => `<label class="check room-check"><input type="checkbox" value="${r.id}" ${checkedIds.has(r.id) ? "checked" : ""}> 🚪 ${esc(r.name)}</label>`).join("")
+    : `<p class="muted small">まだ個室がありません。下で作れます。</p>`;
+}
+
+function readSheets(form) {
+  const out = [];
+  for (const row of form.querySelectorAll(".sheet-row")) {
+    const sel = row.querySelector(".sys-sel");
+    const system = (sel && sel.value && sel.value !== "__new__" ? sel.value : row.querySelector(".sys-new").value).trim();
+    const url = row.querySelector(".sys-url").value.trim();
+    if (!system && !url) continue;
+    if (!system) throw new Error("URLを入れた行にはシステム名も入れてください");
+    if (url && !safeUrl(url)) throw new Error("キャラシートURLは http(s):// で始めてください");
+    out.push({ system, url: url || null });
+  }
+  if (!out.length) throw new Error("システム名を1つ以上入れてください");
+  return out;
+}
+
+async function saveChara(c, isNew, form, oldRoomIds) {
   const f = new FormData(form);
   const nz = (k) => (f.get(k) || "").toString().trim() || null;
+  if (!nz("name")) throw new Error("キャラ名を入れてください");
+  const sheets = readSheets(form);
   const row = {
-    name: nz("name"), kana: nz("kana"), system: (f.get("system_select") && f.get("system_select") !== "__new__") ? f.get("system_select") : nz("system"), sheet_url: nz("sheet_url"),
+    name: nz("name"), kana: nz("kana"),
+    sheets, system: sheets[0].system, sheet_url: sheets.find((s) => s.url)?.url || null,
     age: nz("age"), gender: nz("gender"), occupation: nz("occupation"), height: nz("height"),
     origin: nz("origin"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
     tags: [...new Set(splitList(f.get("tags"), /[\s,、，]+/))],
     scenarios: splitList(f.get("scenarios"), /\n/),
     memo: nz("memo"), color: safeColor(f.get("color")), is_public: f.get("is_public") === "on",
   };
-  if (row.sheet_url && !safeUrl(row.sheet_url)) throw new Error("キャラシートURLは http(s):// で始めてください");
 
   const oldPath = c.image_path || null;
   const file = form.image.files[0];
@@ -429,14 +694,28 @@ async function saveChara(c, isNew, form) {
   }
 
   const res = isNew
-    ? await sb.from("characters").insert(row)
-    : await sb.from("characters").update(row).eq("id", c.id);
+    ? await sb.from("characters").insert(row).select("id").single()
+    : await sb.from("characters").update(row).eq("id", c.id).select("id").single();
   if (res.error) {
     if (row.image_path && row.image_path !== oldPath) await sb.storage.from(BUCKET).remove([row.image_path]);
     throw res.error;
   }
   if (oldPath && "image_path" in row && row.image_path !== oldPath) {
     await sb.storage.from(BUCKET).remove([oldPath]);
+  }
+
+  // 個室の出し入れ
+  const charId = res.data.id;
+  const newRoomIds = new Set([...form.querySelectorAll("#room-checks input:checked")].map((i) => i.value));
+  const add = [...newRoomIds].filter((id) => !oldRoomIds.has(id));
+  const del = [...oldRoomIds].filter((id) => !newRoomIds.has(id));
+  if (add.length) {
+    const { error } = await sb.from("room_members").insert(add.map((room_id) => ({ room_id, character_id: charId })));
+    if (error) throw error;
+  }
+  if (del.length) {
+    const { error } = await sb.from("room_members").delete().eq("character_id", charId).in("room_id", del);
+    if (error) throw error;
   }
 }
 
