@@ -3,11 +3,6 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_TITLE } from "./config.js";
 
 const BUCKET = "character-images";
 const STATUSES = ["生存", "ロスト", "引退", "発狂", "行方不明", "NPC化", "その他"];
-const SYSTEM_PRESETS = [
-  "クトゥルフ神話TRPG", "新クトゥルフ神話TRPG", "エモクロアTRPG", "シノビガミ",
-  "ソード・ワールド2.5", "ダブルクロス The 3rd Edition", "インセイン",
-  "永い後日談のネクロニカ", "マーダーミステリー", "ストリテラ",
-];
 
 const $app = document.getElementById("app");
 const $userbox = document.getElementById("userbox");
@@ -326,7 +321,8 @@ function guessSystem(url) {
 function openForm(c) {
   const isNew = !c;
   c = c || { status: "生存", color: "#6b7bd6", is_public: true, tags: [], scenarios: [] };
-  const systems = [...new Set([...state.characters.map((x) => x.system), ...SYSTEM_PRESETS])];
+  // 一度登録されたシステム名は選択式に。まだ1件もなければ記入式。
+  const systems = [...new Set(state.characters.map((x) => x.system))].sort((a, b) => a.localeCompare(b, "ja"));
   const img = imageUrl(c.image_path);
   const v = (k) => esc(c[k] ?? "");
 
@@ -334,8 +330,13 @@ function openForm(c) {
   <form id="cf" class="form two-col">
     <label><span>キャラ名 <em>*</em></span><input name="name" required maxlength="60" value="${v("name")}"></label>
     <label>ふりがな<input name="kana" value="${v("kana")}"></label>
-    <label><span>システム名 <em>*</em></span><input name="system" required list="sys-list" value="${v("system")}" placeholder="例: クトゥルフ神話TRPG">
-      <datalist id="sys-list">${systems.map((s) => `<option value="${esc(s)}">`).join("")}</datalist></label>
+    <label><span>システム名 <em>*</em></span>
+      ${systems.length ? `<select name="system_select" required>
+        <option value="" ${c.system ? "" : "selected"} disabled>選択してください</option>
+        ${systems.map((s) => `<option value="${esc(s)}" ${s === c.system ? "selected" : ""}>${esc(s)}</option>`).join("")}
+        <option value="__new__">＋ 新しいシステムを入力…</option></select>` : ""}
+      <input name="system" ${systems.length ? "hidden" : "required"} maxlength="60" placeholder="例: クトゥルフ神話TRPG" value="${systems.length ? "" : v("system")}">
+    </label>
     <label>キャラシートURL<input name="sheet_url" type="url" value="${v("sheet_url")}" placeholder="https://iachara.com/view/..."></label>
 
     <div class="full image-field">
@@ -368,7 +369,19 @@ function openForm(c) {
 
   const form = $modalBody.querySelector("#cf");
   form.sheet_url.addEventListener("change", () => {
-    if (!form.system.value) form.system.value = guessSystem(form.sheet_url.value);
+    const guess = guessSystem(form.sheet_url.value);
+    if (!guess) return;
+    const sel = form.system_select;
+    if (sel && !sel.value) {
+      if ([...sel.options].some((o) => o.value === guess)) sel.value = guess;
+      else { sel.value = "__new__"; sel.dispatchEvent(new Event("change")); form.system.value = guess; }
+    } else if (!sel && !form.system.value) form.system.value = guess;
+  });
+  form.system_select?.addEventListener("change", () => {
+    const isNewSys = form.system_select.value === "__new__";
+    form.system.hidden = !isNewSys;
+    form.system.required = isNewSys;
+    if (isNewSys) form.system.focus();
   });
   form.image.addEventListener("change", () => {
     const file = form.image.files[0];
@@ -393,7 +406,7 @@ async function saveChara(c, isNew, form) {
   const f = new FormData(form);
   const nz = (k) => (f.get(k) || "").toString().trim() || null;
   const row = {
-    name: nz("name"), kana: nz("kana"), system: nz("system"), sheet_url: nz("sheet_url"),
+    name: nz("name"), kana: nz("kana"), system: (f.get("system_select") && f.get("system_select") !== "__new__") ? f.get("system_select") : nz("system"), sheet_url: nz("sheet_url"),
     age: nz("age"), gender: nz("gender"), occupation: nz("occupation"), height: nz("height"),
     origin: nz("origin"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
     tags: [...new Set(splitList(f.get("tags"), /[\s,、，]+/))],
