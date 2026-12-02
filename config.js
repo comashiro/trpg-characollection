@@ -7,3 +7,8 @@ export const SUPABASE_ANON_KEY = "sb_publishable_8BmxJcpk9554RMd0QRn2rw_F0pzBiDe
 
 // サイトの名前（画面上部に表示されます）
 export const SITE_TITLE = "TRPGキャラ保管庫";
+
+// 画面上部に出す、ほかのサイトへのリンク（不要なら [] にする）
+export const NAV_LINKS = [
+  { label: "録画再生リスト", href: "https://playlist-matome.vercel.app/" },
+];

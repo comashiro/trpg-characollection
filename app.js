@@ -1,5 +1,7 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_TITLE } from "./config.js";
+import * as CONFIG from "./config.js";
+const { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_TITLE } = CONFIG;
+const NAV_LINKS = Array.isArray(CONFIG.NAV_LINKS) ? CONFIG.NAV_LINKS : [];
 
 const BUCKET = "character-images";
 const MAX_IMAGES = 12;
@@ -56,6 +58,15 @@ function inkFor(hex) {
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("ja-JP") : "");
 const splitList = (s, re) => (s || "").split(re).map((x) => x.trim()).filter(Boolean);
 const byJa = (a, b) => a.localeCompare(b, "ja");
+
+// ほかのサイトへのリンク（config.js の NAV_LINKS）
+if (NAV_LINKS.length) {
+  const nav = document.createElement("nav");
+  nav.className = "site-nav";
+  nav.innerHTML = NAV_LINKS.filter((l) => /^(https?:\/\/|\.{0,2}\/)/.test(l.href || ""))
+    .map((l) => `<a href="${esc(l.href)}">${esc(l.label)}</a>`).join("");
+  document.getElementById("site-title").after(nav);
+}
 
 // キャラのシステム＋URLの組（旧データ system/sheet_url にも対応）
 function sheetsOf(c) {

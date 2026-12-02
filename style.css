@@ -351,3 +351,8 @@ main.wide { max-width: none; padding: 0; }
 }
 @media (max-width: 700px) { .cp-catch { left: 0; } }
 .cp-catch-line { font-style: italic; }
+
+.topbar h1 { display: inline; }
+.site-nav { display: inline-flex; gap: 6px; margin-left: 14px; margin-right: auto; vertical-align: middle; }
+.site-nav a { font-size: .85rem; color: var(--muted); text-decoration: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; }
+.site-nav a:hover { color: var(--primary); border-color: var(--primary); }
