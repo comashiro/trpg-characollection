@@ -2,6 +2,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_TITLE } from "./config.js";
 
 const BUCKET = "character-images";
+const MAX_IMAGES = 12;
 const STATUSES = ["生存", "ロスト", "引退", "発狂", "行方不明", "NPC化", "その他"];
 
 const $app = document.getElementById("app");
@@ -27,6 +28,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 const safeColor = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#6b7bd6");
+// イメージカラーの上に乗せる文字色（明るい色なら黒、暗い色なら白）
+function inkFor(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#1d1d24" : "#ffffff";
+}
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("ja-JP") : "");
 const splitList = (s, re) => (s || "").split(re).map((x) => x.trim()).filter(Boolean);
 const byJa = (a, b) => a.localeCompare(b, "ja");
@@ -36,6 +43,12 @@ function sheetsOf(c) {
   if (Array.isArray(c.sheets) && c.sheets.length) return c.sheets.filter((s) => s && s.system);
   return c.system ? [{ system: c.system, url: c.sheet_url }] : [];
 }
+// 画像（1枚目がメイン。旧データ image_path にも対応）
+function imagesOf(c) {
+  if (Array.isArray(c.images) && c.images.length) return c.images;
+  return c.image_path ? [c.image_path] : [];
+}
+const mainImage = (c) => imagesOf(c)[0] || null;
 const systemsOf = (c) => sheetsOf(c).map((s) => s.system);
 const allSystems = () => [...new Set(state.characters.flatMap(systemsOf))].sort(byJa);
 
@@ -118,14 +131,17 @@ function renderError(err, needsMigration = false) {
   $app.innerHTML = `<div class="panel narrow"><h2>エラーが起きました</h2>
     <p class="muted">${esc(err.message || err)}</p>
     <p>${needsMigration
-      ? "Supabase の SQL Editor で <code>supabase/migrations/002_sheets_and_rooms.sql</code> を実行してください。"
+      ? "Supabase の SQL Editor で <code>supabase/migrations/</code> の中のSQL（002、003）を実行してください。"
       : "Supabase の SQL（supabase/schema.sql）を実行済みか確認してください。"}</p></div>`;
 }
 
 // ---------------- 画面の切り替え ----------------
 function render() {
-  const m = location.hash.match(/^#\/room\/([0-9a-f-]{36})$/i);
-  if (m) return renderRoom(m[1]);
+  const m = location.hash.match(/^#\/(room|chara)\/([\w-]+)$/i);
+  $app.classList.toggle("wide", m?.[1] === "chara");
+  if (m?.[1] === "chara") return renderCharaPage(m[2]);
+  window.scrollTo(0, 0);
+  if (m?.[1] === "room") return renderRoom(m[2]);
   renderHome();
 }
 
@@ -227,7 +243,7 @@ function systemButtons(c, cls = "") {
 }
 
 function cardHtml(c, { removable = false } = {}) {
-  const img = imageUrl(c.image_path);
+  const img = imageUrl(mainImage(c));
   return `<article class="card" data-id="${c.id}" style="--accent:${safeColor(c.color)}">
     <div class="card-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="noimg">${esc(c.name.slice(0, 1))}</span>`}
       ${c.status && c.status !== "生存" ? `<span class="status-badge">${esc(c.status)}</span>` : ""}
@@ -244,7 +260,8 @@ function cardHtml(c, { removable = false } = {}) {
 function bindCards($root) {
   $root.querySelectorAll(".card").forEach((el) => el.addEventListener("click", (e) => {
     if (e.target.closest("a, button")) return;
-    openDetail(el.dataset.id);
+    state.backHash = location.hash || "#/";
+    location.hash = `#/chara/${el.dataset.id}`;
   }));
 }
 
@@ -258,7 +275,7 @@ function filtered() {
     (!f.player || c.owner_id === f.player) &&
     (!f.system || systemsOf(c).includes(f.system)) &&
     (!f.status || c.status === f.status) &&
-    (!q || [c.name, c.kana, c.occupation, c.catchphrase, c.memo, ...(c.tags || []), ...(c.scenarios || [])]
+    (!q || [c.name, c.kana, c.occupation, c.catchphrase, c.memo, c.profile, ...(c.tags || []), ...(c.scenarios || [])]
       .some((v) => (v || "").toLowerCase().includes(q))));
   if (f.sort === "name") list = [...list].sort((a, b) => byJa(a.kana || a.name, b.kana || b.name));
   if (f.sort === "created") list = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -331,7 +348,7 @@ function renderRoomsTab() {
       const chars = roomChars(r);
       return `<a class="room-tile" href="#/room/${r.id}">
         <div class="room-thumbs">${chars.slice(0, 4).map((c) => {
-          const img = imageUrl(c.image_path);
+          const img = imageUrl(mainImage(c));
           return `<span style="--accent:${safeColor(c.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc(c.name.slice(0, 1))}</span>`;
         }).join("") || `<span class="empty">空</span>`}</div>
         <div class="room-name">🚪 ${esc(r.name)}</div>
@@ -409,7 +426,7 @@ function openRoomPicker(room) {
         ${state.profiles.map((p) => `<option value="${p.id}">${esc(p.player_name)}${p.id === state.profile.id ? "（自分）" : ""}</option>`).join("")}</select>
     </div>
     <div class="picker" id="pk-list">${candidates.length ? candidates.map((c) => {
-      const img = imageUrl(c.image_path);
+      const img = imageUrl(mainImage(c));
       return `<label class="pick" data-owner="${c.owner_id}" data-name="${esc((c.name + " " + (c.kana || "")).toLowerCase())}">
         <input type="checkbox" value="${c.id}">
         <span class="pick-img" style="--accent:${safeColor(c.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc(c.name.slice(0, 1))}</span>
@@ -442,43 +459,94 @@ function openRoomPicker(room) {
   });
 }
 
-// ---------------- 詳細 ----------------
-function openDetail(id) {
+// ---------------- キャラ閲覧ページ ----------------
+function renderCharaPage(id) {
   const c = state.characters.find((x) => x.id === id);
-  if (!c) return;
+  if (!c) {
+    $app.innerHTML = `<div class="panel narrow"><h2>キャラが見つかりません</h2>
+      <p class="muted">削除されたか、非公開です。</p><a class="btn" href="#/">ホームへ戻る</a></div>`;
+    return;
+  }
+  window.scrollTo(0, 0);
   const mine = c.owner_id === state.profile.id;
-  const img = imageUrl(c.image_path);
-  const rows = [["年齢", c.age], ["性別", c.gender], ["職業", c.occupation], ["身長", c.height],
-    ["出身・所属", c.origin], ["ステータス", c.status]].filter(([, v]) => v);
+  const imgs = imagesOf(c).map(imageUrl);
+  const no = String([...state.characters].sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .findIndex((x) => x.id === c.id) + 1).padStart(3, "0");
+  const color = safeColor(c.color);
+  const rows = [["年齢", c.age], ["性別", c.gender], ["身長", c.height], ["職業", c.occupation],
+    ["出身・所属", c.origin]].filter(([, v]) => v);
   const inRooms = state.rooms.filter((r) => r.members.has(c.id));
-  openModal(`<div class="detail" style="--accent:${safeColor(c.color)}">
-    <button class="close" data-close aria-label="閉じる">×</button>
-    <div class="detail-top">
-      <div class="detail-img">${img ? `<img src="${esc(img)}" alt="${esc(c.name)}">` : `<span class="noimg big">${esc(c.name.slice(0, 1))}</span>`}</div>
-      <div class="detail-head">
-        <h2>${esc(c.name)}</h2>
-        ${c.kana ? `<div class="kana">${esc(c.kana)}</div>` : ""}
-        <div class="player">👤 ${esc(c.profiles?.player_name || "")}${!c.is_public ? "　🔒 非公開" : ""}</div>
-        ${c.catchphrase ? `<p class="catch">${esc(c.catchphrase)}</p>` : ""}
-        <div class="sys-list big">${systemButtons(c) || `<span class="muted small">システム未登録</span>`}</div>
+  const back = state.backHash && !state.backHash.startsWith("#/chara/") ? state.backHash : "#/";
+  const pill = (k, v) => `<div class="cp-pill"><span class="cp-pill-k">${k}</span><div class="cp-pill-v">${v}</div></div>`;
+
+  $app.innerHTML = `<div class="cp" style="--accent:${color};--ink:${inkFor(color)}">
+    <aside class="cp-strip">
+      <div class="cp-avatar">${imgs[0] ? `<img src="${esc(imgs[0])}" alt="">` : `<span>${esc(c.name.slice(0, 1))}</span>`}</div>
+      <div class="cp-no"><small>No.</small><b>${no}</b></div>
+      <div class="cp-vname">${esc(c.kana || c.name)}</div>
+    </aside>
+
+    <div class="cp-body">
+      <div class="cp-toolbar">
+        <a class="btn ghost small" href="${esc(back)}">← もどる</a>
+        <span class="spacer"></span>
+        ${mine ? `<button class="btn danger ghost small" id="d-del">削除</button>
+          <button class="btn primary small" id="d-edit">編集</button>` : ""}
       </div>
+
+      <div class="cp-hero">
+        <div class="cp-gallery">
+          ${imgs.length > 1 ? `<div class="cp-thumbs">${imgs.map((u, i) =>
+            `<button class="cp-thumb ${i === 0 ? "active" : ""}" data-src="${esc(u)}"><img src="${esc(u)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
+          <div class="cp-image">${imgs[0] ? `<img id="cp-main" src="${esc(imgs[0])}" alt="${esc(c.name)}">`
+            : `<span class="noimg big">${esc(c.name.slice(0, 1))}</span>`}</div>
+          ${c.catchphrase ? `<div class="cp-catch">${esc(c.catchphrase)}</div>` : ""}
+        </div>
+
+        <div class="cp-info">
+          <h1 class="cp-name">${esc(c.name)}</h1>
+          ${c.kana ? `<div class="cp-kana">${esc(c.kana)}</div>` : ""}
+          ${rows.length ? `<dl class="cp-box">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` : ""}
+          <div class="cp-pills">
+            ${pill("システム", `<div class="sys-list big">${systemButtons(c) || `<span class="muted small">未登録</span>`}</div>`)}
+            ${pill("プレイヤー", `👤 ${esc(c.profiles?.player_name || "")}`)}
+            ${pill("ステータス", esc(c.status || "生存"))}
+            ${pill("イメージカラー", `<span class="swatch"></span> ${color.toUpperCase()}`)}
+            ${c.tags?.length ? pill("タグ", `<div class="chips">${c.tags.map((t) => `<button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>`) : ""}
+          </div>
+          ${c.profile ? `<div class="cp-profile">${esc(c.profile)}</div>` : ""}
+        </div>
+      </div>
+
+      <section class="cp-more">
+        ${c.memo ? `<h3>整理用メモ</h3><div class="memo">${esc(c.memo)}</div>` : ""}
+        <h3>その他の情報</h3>
+        <dl class="info">
+          ${c.scenarios?.length ? `<dt>通過シナリオ</dt><dd><ul class="scenarios">${c.scenarios.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></dd>` : ""}
+          <dt>公開</dt><dd>${c.is_public ? "ほかのプレイヤーに公開" : "🔒 非公開（本人のみ）"}</dd>
+          ${inRooms.length ? `<dt>個室</dt><dd><div class="chips">${inRooms.map((r) => `<a class="chip" href="#/room/${r.id}">🚪 ${esc(r.name)}</a>`).join("")}</div>
+            <small class="muted">※個室はあなたにだけ表示されています</small></dd>` : ""}
+          <dt>登録日</dt><dd>${fmtDate(c.created_at)}</dd>
+          <dt>更新日</dt><dd>${fmtDate(c.updated_at)}</dd>
+        </dl>
+        ${c.spoiler_memo ? `<h3>ネタバレ防止メモ</h3>
+          <details class="spoiler"><summary>⚠ ネタバレを含みます。クリックで表示</summary>
+          <div class="memo">${esc(c.spoiler_memo)}</div></details>` : ""}
+      </section>
     </div>
-    ${rows.length ? `<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
-    ${c.tags?.length ? `<h4>タグ</h4><div class="chips">${c.tags.map((t) => `<button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>` : ""}
-    ${c.scenarios?.length ? `<h4>通過シナリオ</h4><ul class="scenarios">${c.scenarios.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
-    ${c.memo ? `<h4>メモ</h4><div class="memo">${esc(c.memo)}</div>` : ""}
-    ${inRooms.length ? `<h4>入っている個室（あなただけに表示）</h4><div class="chips">${inRooms.map((r) => `<a class="chip" href="#/room/${r.id}" data-close>🚪 ${esc(r.name)}</a>`).join("")}</div>` : ""}
-    <p class="muted small dates">登録 ${fmtDate(c.created_at)}　更新 ${fmtDate(c.updated_at)}</p>
-    ${mine ? `<div class="row end"><button class="btn danger ghost" id="d-del">削除</button>
-      <button class="btn primary" id="d-edit">編集</button></div>` : ""}
-  </div>`);
-  $modalBody.querySelectorAll("button.chip").forEach((b) => b.addEventListener("click", () => {
-    state.filters.q = b.dataset.tag; saveFilters(); closeModal();
-    state.homeTab = "chars"; location.hash = "#/"; renderHome();
+  </div>`;
+
+  $app.querySelectorAll(".cp-thumb").forEach((t) => t.addEventListener("click", () => {
+    document.getElementById("cp-main").src = t.dataset.src;
+    $app.querySelectorAll(".cp-thumb").forEach((x) => x.classList.toggle("active", x === t));
+  }));
+  $app.querySelectorAll("button.chip").forEach((b) => b.addEventListener("click", () => {
+    state.filters.q = b.dataset.tag; saveFilters();
+    state.homeTab = "chars"; location.hash = "#/";
   }));
   if (mine) {
-    $modalBody.querySelector("#d-edit").addEventListener("click", () => openForm(c));
-    $modalBody.querySelector("#d-del").addEventListener("click", () => deleteChara(c));
+    document.getElementById("d-edit").addEventListener("click", () => openForm(c));
+    document.getElementById("d-del").addEventListener("click", () => deleteChara(c));
   }
 }
 
@@ -486,8 +554,8 @@ async function deleteChara(c) {
   if (!confirm(`「${c.name}」を削除します。元に戻せません。よろしいですか？`)) return;
   const { error } = await sb.from("characters").delete().eq("id", c.id);
   if (error) return toast(error.message, true);
-  if (c.image_path) await sb.storage.from(BUCKET).remove([c.image_path]);
-  closeModal(); toast("削除しました"); loadAll();
+  if (imagesOf(c).length) await sb.storage.from(BUCKET).remove(imagesOf(c));
+  toast("削除しました"); location.hash = "#/"; loadAll();
 }
 
 // ---------------- 登録・編集フォーム ----------------
@@ -528,8 +596,9 @@ function openForm(c) {
   const isNew = !c;
   c = c || { status: "生存", color: "#6b7bd6", is_public: true, tags: [], scenarios: [] };
   const systems = allSystems();
-  const img = imageUrl(c.image_path);
   const v = (k) => esc(c[k] ?? "");
+  // 画像リスト：{path}（保存済み）または {file, url}（これから追加）
+  const imgItems = imagesOf(c).map((path) => ({ path, url: imageUrl(path) }));
   const sheets = sheetsOf(c).length ? sheetsOf(c) : [{ system: "", url: "" }];
   const roomIds = new Set(state.rooms.filter((r) => c.id && r.members.has(c.id)).map((r) => r.id));
 
@@ -549,13 +618,12 @@ function openForm(c) {
       <button type="button" class="btn small ghost" id="sheet-add">＋ システムを追加</button>
     </div>
 
-    <div class="full image-field">
-      <div class="preview" id="preview">${img ? `<img src="${esc(img)}" alt="">` : `<span class="muted small">画像なし</span>`}</div>
-      <div>
-        <label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif"></label>
-        ${img ? `<label class="check"><input type="checkbox" name="remove_image"> 画像を削除する</label>` : ""}
-        <p class="muted small">大きい画像は自動で縮小されます。</p>
-      </div>
+    <div class="full images-field">
+      <span class="field-label">画像（最大${MAX_IMAGES}枚。1枚目がメイン画像になります）</span>
+      <div class="img-list" id="img-list"></div>
+      <label class="btn small ghost img-add">＋ 画像を追加<input type="file" id="img-input" multiple hidden
+        accept="image/png,image/jpeg,image/webp,image/gif"></label>
+      <p class="muted small">大きい画像は自動で縮小されます。◀ ▶ で並べ替えできます。</p>
     </div>
 
     <label>年齢<input name="age" value="${v("age")}"></label>
@@ -564,10 +632,12 @@ function openForm(c) {
     <label>身長<input name="height" value="${v("height")}"></label>
     <label>出身・所属<input name="origin" value="${v("origin")}"></label>
     <label>ステータス<select name="status">${STATUSES.map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
-    <label class="full">一言紹介<input name="catchphrase" maxlength="100" value="${v("catchphrase")}"></label>
+    <label class="full">キャッチコピー（閲覧画面で画像の横に縦書きで表示）<input name="catchphrase" maxlength="60" value="${v("catchphrase")}"></label>
+    <label class="full">プロフィール（閲覧画面の上部に表示）<textarea name="profile" rows="5">${v("profile")}</textarea></label>
     <label class="full">タグ（スペースかカンマ区切り）<input name="tags" value="${esc((c.tags || []).join(" "))}" placeholder="例: 探索者 医者 継続中"></label>
     <label class="full">通過シナリオ（1行に1つ）<textarea name="scenarios" rows="3">${esc((c.scenarios || []).join("\n"))}</textarea></label>
-    <label class="full">メモ<textarea name="memo" rows="4">${v("memo")}</textarea></label>
+    <label class="full">整理用メモ（一覧のカードにも表示）<textarea name="memo" rows="3">${v("memo")}</textarea></label>
+    <label class="full">ネタバレ防止メモ（閲覧画面でクリックするまで隠れます）<textarea name="spoiler_memo" rows="3">${v("spoiler_memo")}</textarea></label>
     <label>イメージカラー<input type="color" name="color" value="${safeColor(c.color)}"></label>
     <label class="check"><input type="checkbox" name="is_public" ${c.is_public ? "checked" : ""}> ほかのプレイヤーに公開する</label>
    </div>
@@ -634,9 +704,34 @@ function openForm(c) {
     toast(`個室「${room.name}」を作りました`);
   });
 
-  form.image.addEventListener("change", () => {
-    const file = form.image.files[0];
-    if (file) document.getElementById("preview").innerHTML = `<img src="${URL.createObjectURL(file)}" alt="">`;
+  const $imgList = form.querySelector("#img-list");
+  const drawImages = () => {
+    $imgList.innerHTML = imgItems.length ? imgItems.map((it, i) => `<div class="img-item">
+        <img src="${esc(it.url)}" alt="">
+        ${i === 0 ? `<span class="img-main">メイン</span>` : ""}
+        <div class="img-ops">
+          <button type="button" data-move="-1" data-i="${i}" ${i === 0 ? "disabled" : ""} title="前へ">◀</button>
+          <button type="button" data-del data-i="${i}" title="削除">×</button>
+          <button type="button" data-move="1" data-i="${i}" ${i === imgItems.length - 1 ? "disabled" : ""} title="後ろへ">▶</button>
+        </div></div>`).join("")
+      : `<div class="img-empty muted small">画像なし</div>`;
+  };
+  drawImages();
+  $imgList.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-i]");
+    if (!b) return;
+    const i = +b.dataset.i;
+    if (b.hasAttribute("data-del")) imgItems.splice(i, 1);
+    else { const j = i + +b.dataset.move; [imgItems[i], imgItems[j]] = [imgItems[j], imgItems[i]]; }
+    drawImages();
+  });
+  form.querySelector("#img-input").addEventListener("change", (e) => {
+    const files = [...e.target.files];
+    const room = MAX_IMAGES - imgItems.length;
+    if (files.length > room) toast(`画像は${MAX_IMAGES}枚までです`, true);
+    files.slice(0, Math.max(0, room)).forEach((file) => imgItems.push({ file, url: URL.createObjectURL(file) }));
+    e.target.value = "";
+    drawImages();
   });
 
   form.addEventListener("submit", async (e) => {
@@ -644,7 +739,7 @@ function openForm(c) {
     const btn = form.querySelector("button[type=submit]");
     btn.disabled = true; btn.textContent = "保存中…";
     try {
-      await saveChara(c, isNew, form, roomIds);
+      await saveChara(c, isNew, form, roomIds, imgItems);
       closeModal(); toast(isNew ? "登録しました" : "保存しました"); await loadAll();
     } catch (err) {
       console.error(err); toast(err.message || String(err), true);
@@ -674,7 +769,7 @@ function readSheets(form) {
   return out;
 }
 
-async function saveChara(c, isNew, form, oldRoomIds) {
+async function saveChara(c, isNew, form, oldRoomIds, imgItems) {
   const f = new FormData(form);
   const nz = (k) => (f.get(k) || "").toString().trim() || null;
   if (!nz("name")) throw new Error("キャラ名を入れてください");
@@ -686,32 +781,40 @@ async function saveChara(c, isNew, form, oldRoomIds) {
     origin: nz("origin"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
     tags: [...new Set(splitList(f.get("tags"), /[\s,、，]+/))],
     scenarios: splitList(f.get("scenarios"), /\n/),
-    memo: nz("memo"), color: safeColor(f.get("color")), is_public: f.get("is_public") === "on",
+    memo: nz("memo"), profile: nz("profile"), spoiler_memo: nz("spoiler_memo"),
+    color: safeColor(f.get("color")), is_public: f.get("is_public") === "on",
   };
 
-  const oldPath = c.image_path || null;
-  const file = form.image.files[0];
-  if (file) {
-    const blob = await shrinkImage(file);
-    const ext = blob.type === "image/gif" ? "gif" : "webp";
-    const path = `${state.session.user.id}/${crypto.randomUUID()}.${ext}`;
-    const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type });
-    if (error) throw error;
-    row.image_path = path;
-  } else if (f.get("remove_image") === "on") {
-    row.image_path = null;
+  // 新しい画像をアップロード（並び順はそのまま）
+  const oldPaths = imagesOf(c);
+  const uploaded = [];
+  const finalPaths = [];
+  try {
+    for (const it of imgItems) {
+      if (it.path) { finalPaths.push(it.path); continue; }
+      const blob = await shrinkImage(it.file);
+      const ext = blob.type === "image/gif" ? "gif" : "webp";
+      const path = `${state.session.user.id}/${crypto.randomUUID()}.${ext}`;
+      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type });
+      if (error) throw error;
+      uploaded.push(path); finalPaths.push(path);
+    }
+  } catch (err) {
+    if (uploaded.length) await sb.storage.from(BUCKET).remove(uploaded);
+    throw err;
   }
+  row.images = finalPaths;
+  row.image_path = finalPaths[0] || null;
 
   const res = isNew
     ? await sb.from("characters").insert(row).select("id").single()
     : await sb.from("characters").update(row).eq("id", c.id).select("id").single();
   if (res.error) {
-    if (row.image_path && row.image_path !== oldPath) await sb.storage.from(BUCKET).remove([row.image_path]);
+    if (uploaded.length) await sb.storage.from(BUCKET).remove(uploaded);
     throw res.error;
   }
-  if (oldPath && "image_path" in row && row.image_path !== oldPath) {
-    await sb.storage.from(BUCKET).remove([oldPath]);
-  }
+  const removed = oldPaths.filter((p) => !finalPaths.includes(p));
+  if (removed.length) await sb.storage.from(BUCKET).remove(removed);
 
   // 個室の出し入れ
   const charId = res.data.id;
