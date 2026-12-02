@@ -342,3 +342,11 @@ main.wide { max-width: none; padding: 0; }
   .cp-catch { flex-direction: column; }
   .cp-catch-line { writing-mode: horizontal-tb; white-space: normal; padding: 8px 12px; font-size: 1.05rem; letter-spacing: .05em; }
 }
+
+/* v8: キャッチコピーを白い枠（線なし・影あり）に、一行分左へ、少し濃く・太く */
+.cp-catch { left: -3.4em; }
+.cp-catch-line {
+  background: #fff; border: 0;
+  color: #444; font-weight: 400;
+}
+@media (max-width: 700px) { .cp-catch { left: 0; } }
