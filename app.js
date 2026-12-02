@@ -500,18 +500,28 @@ function guessSystem(url) {
 function sheetRowHtml(sheet, systems) {
   const known = sheet.system && systems.includes(sheet.system);
   const useSelect = systems.length > 0;
+  const typing = !useSelect || (sheet.system && !known); // 記入欄を出すかどうか
   return `<div class="sheet-row">
     <div class="sheet-sys">
-      ${useSelect ? `<select class="sys-sel">
+      ${useSelect ? `<select class="sys-sel" ${typing ? "hidden" : ""}>
         <option value="" ${sheet.system ? "" : "selected"}>システムを選択</option>
         ${systems.map((s) => `<option value="${esc(s)}" ${s === sheet.system ? "selected" : ""}>${esc(s)}</option>`).join("")}
-        <option value="__new__" ${sheet.system && !known ? "selected" : ""}>＋ 新しいシステムを入力…</option></select>` : ""}
+        <option value="__new__" ${typing ? "selected" : ""}>＋ 新しいシステムを入力…</option></select>` : ""}
       <input class="sys-new" maxlength="60" placeholder="システム名（例: クトゥルフ神話TRPG）"
-        value="${useSelect && known ? "" : esc(sheet.system || "")}" ${useSelect && (known || !sheet.system) ? "hidden" : ""}>
+        value="${typing ? esc(sheet.system || "") : ""}" ${typing ? "" : "hidden"}>
+      ${useSelect ? `<button type="button" class="icon-btn sys-back" title="登録済みのシステムから選ぶ" ${typing ? "" : "hidden"}>☰</button>` : ""}
     </div>
     <input class="sys-url" type="url" placeholder="キャラシートURL（https://...）" value="${esc(sheet.url || "")}">
     <button type="button" class="icon-btn sheet-rm" title="この行を削除">×</button>
   </div>`;
+}
+
+// 選択式 ⇔ 記入式 を同じ枠の中で切り替える（行の高さが変わらないように）
+function setSysTyping(row, typing) {
+  const sel = row.querySelector(".sys-sel"), nu = row.querySelector(".sys-new"), back = row.querySelector(".sys-back");
+  if (!sel) return;
+  sel.hidden = typing; nu.hidden = !typing; back.hidden = !typing;
+  if (typing) { sel.value = "__new__"; nu.focus(); } else { sel.value = ""; nu.value = ""; sel.focus(); }
 }
 
 function openForm(c) {
@@ -591,6 +601,8 @@ function openForm(c) {
     $rows.insertAdjacentHTML("beforeend", sheetRowHtml({ system: "", url: "" }, allSystems()));
   });
   $rows.addEventListener("click", (e) => {
+    const back = e.target.closest(".sys-back");
+    if (back) return setSysTyping(back.closest(".sheet-row"), false);
     const rm = e.target.closest(".sheet-rm");
     if (!rm) return;
     if ($rows.children.length > 1) rm.closest(".sheet-row").remove();
@@ -599,16 +611,13 @@ function openForm(c) {
   $rows.addEventListener("change", (e) => {
     const row = e.target.closest(".sheet-row");
     const sel = row.querySelector(".sys-sel"), nu = row.querySelector(".sys-new");
-    if (e.target === sel) {
-      nu.hidden = sel.value !== "__new__";
-      if (!nu.hidden) nu.focus();
-    }
+    if (e.target === sel && sel.value === "__new__") setSysTyping(row, true);
     if (e.target.classList.contains("sys-url")) {
       const guess = guessSystem(e.target.value);
       if (!guess) return;
       if (sel && !sel.value) {
         if ([...sel.options].some((o) => o.value === guess)) sel.value = guess;
-        else { sel.value = "__new__"; nu.hidden = false; nu.value = guess; }
+        else { setSysTyping(row, true); nu.value = guess; }
       } else if (!sel && !nu.value) nu.value = guess;
     }
   });

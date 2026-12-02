@@ -195,9 +195,13 @@ dialog::backdrop { background: rgba(10, 10, 20, .5); }
 .sheets-field { display: grid; gap: 6px; justify-items: start; }
 #sheet-rows { display: grid; gap: 6px; width: 100%; }
 .sheet-row { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 6px; align-items: start; }
-.sheet-sys { display: grid; gap: 6px; }
+.sheet-sys { display: flex; gap: 6px; min-width: 0; }
+.sheet-sys select, .sheet-sys .sys-new { flex: 1; min-width: 0; }
+.sheet-row select, .sheet-row input, .sheet-row .icon-btn { height: 40px; }
+.sys-back { flex: none; font-size: .9rem; }
+.sys-back:hover { color: var(--primary); border-color: var(--primary); }
 .icon-btn { width: 38px; height: 38px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 1.1rem; cursor: pointer; }
 .icon-btn:hover { color: var(--danger); border-color: var(--danger); }
-@media (max-width: 600px) { .sheet-row { grid-template-columns: 1fr auto; } .sheet-row .sys-url { grid-column: 1; } }
+@media (max-width: 600px) { .sheet-row { grid-template-columns: 1fr auto; padding-bottom: 8px; border-bottom: 1px dashed var(--line); } .sheet-row .sheet-sys { grid-column: 1 / -1; } }
 .room-checks { display: grid; gap: 8px; margin: 12px 0; }
 .room-check { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
