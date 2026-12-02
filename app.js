@@ -138,7 +138,7 @@ function renderError(err, needsMigration = false) {
   $app.innerHTML = `<div class="panel narrow"><h2>エラーが起きました</h2>
     <p class="muted">${esc(err.message || err)}</p>
     <p>${needsMigration
-      ? "Supabase の SQL Editor で <code>supabase/migrations/</code> の中のSQL（002、003）を実行してください。"
+      ? "Supabase の SQL Editor で <code>supabase/migrations/</code> の中のSQL（002〜004）を実行してください。"
       : "Supabase の SQL（supabase/schema.sql）を実行済みか確認してください。"}</p></div>`;
 }
 
@@ -489,7 +489,7 @@ function renderCharaPage(id) {
   const nameOf = (x) => state.characters.find((y) => y.id === x)?.name || "";
   const color = safeColor(c.color);
   const rows = [["年齢", c.age], ["性別", c.gender], ["身長", c.height], ["職業", c.occupation],
-    ["出身・所属", c.origin]].filter(([, v]) => v);
+    ["出身・所属", c.origin], ["誕生日", c.birthday]].filter(([, v]) => v);
   const inRooms = state.rooms.filter((r) => r.members.has(c.id));
   const back = state.backHash && !state.backHash.startsWith("#/chara/") ? state.backHash : "#/";
   const pill = (k, v) => `<div class="cp-pill"><span class="cp-pill-k">${k}</span><div class="cp-pill-v">${v}</div></div>`;
@@ -648,6 +648,7 @@ function openForm(c) {
     <label>職業<input name="occupation" value="${v("occupation")}"></label>
     <label>身長<input name="height" value="${v("height")}"></label>
     <label>出身・所属<input name="origin" value="${v("origin")}"></label>
+    <label>誕生日<input name="birthday" value="${v("birthday")}" placeholder="例: 6/1"></label>
     <label>ステータス<select name="status">${STATUSES.map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
     <label class="full">キャッチコピー（閲覧画面で画像の横に縦書きで表示）<input name="catchphrase" maxlength="60" value="${v("catchphrase")}"></label>
     <label class="full">プロフィール（閲覧画面の上部に表示）<textarea name="profile" rows="5">${v("profile")}</textarea></label>
@@ -795,7 +796,7 @@ async function saveChara(c, isNew, form, oldRoomIds, imgItems) {
     name: nz("name"), kana: nz("kana"),
     sheets, system: sheets[0].system, sheet_url: sheets.find((s) => s.url)?.url || null,
     age: nz("age"), gender: nz("gender"), occupation: nz("occupation"), height: nz("height"),
-    origin: nz("origin"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
+    origin: nz("origin"), birthday: nz("birthday"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
     tags: [...new Set(splitList(f.get("tags"), /[\s,、，]+/))],
     scenarios: splitList(f.get("scenarios"), /\n/),
     memo: nz("memo"), profile: nz("profile"), spoiler_memo: nz("spoiler_memo"),

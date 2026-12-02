@@ -1,4 +1,5 @@
 :root {
+  --mincho: "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho", "Noto Serif JP", "Noto Serif CJK JP", "MS PMincho", serif;
   --bg: #f6f6f9;
   --surface: #ffffff;
   --text: #22232b;
@@ -299,3 +300,10 @@ main.wide { max-width: none; padding: 0; }
   .cp-nav.prev { left: 0; border-left: 0; }
   .cp-body { padding-left: 38px; padding-right: 38px; }
 }
+
+/* v6: 明朝斜体・名前の太さ・影 */
+.cp-kana, .cp-catch, .cp-vname { font-family: var(--mincho); font-style: italic; }
+.cp-name { font-weight: 600; }
+.cp-catch { position: relative; left: -1em; box-shadow: 0 10px 24px rgba(20, 20, 40, .16), 0 2px 6px rgba(20, 20, 40, .10); border-color: transparent; }
+.cp-box { background: var(--surface); box-shadow: 0 12px 30px rgba(20, 20, 40, .14), 0 3px 8px rgba(20, 20, 40, .08); }
+@media (max-width: 700px) { .cp-catch { left: 0; } }
