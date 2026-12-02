@@ -157,3 +157,5 @@ alter table public.characters drop constraint if exists characters_images_check;
 alter table public.characters add constraint characters_images_check check (cardinality(images) <= 12);
 
 alter table public.characters add column if not exists birthday text;  -- 例: 6/1、12月24日 など自由記入
+
+alter table public.characters add column if not exists youtube_urls text[] not null default '{}';

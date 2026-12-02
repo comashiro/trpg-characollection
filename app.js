@@ -10,7 +10,12 @@ const $userbox = document.getElementById("userbox");
 const $modal = document.getElementById("modal");
 const $modalBody = document.getElementById("modal-body");
 
-document.getElementById("site-title").textContent = SITE_TITLE;
+document.getElementById("site-title").innerHTML = `<a href="#/" id="home-link">${SITE_TITLE.replace(/[&<>"']/g, "")}</a>`;
+document.getElementById("site-title").addEventListener("click", () => {
+  // すでにホームにいるときも一番上・キャラ一覧に戻す
+  if (location.hash === "#/" || location.hash === "") { state.homeTab = "chars"; localStorage.setItem("chara-home-tab", "chars"); if (state.profile) render(); }
+  window.scrollTo(0, 0);
+});
 document.title = SITE_TITLE;
 
 const state = {
@@ -28,6 +33,20 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 const safeColor = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#6b7bd6");
+// YouTube の動画IDを取り出す（watch?v= / youtu.be / shorts / live / embed に対応）
+function youtubeId(url) {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^(www\.|m\.|music\.)/, "");
+    let id = null;
+    if (host === "youtu.be") id = u.pathname.slice(1).split("/")[0];
+    else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      id = u.searchParams.get("v") || (u.pathname.match(/^\/(shorts|live|embed)\/([^/?#]+)/) || [])[2];
+    }
+    return id && /^[\w-]{6,20}$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
 // イメージカラーの上に乗せる文字色（明るい色なら黒、暗い色なら白）
 function inkFor(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -138,7 +157,7 @@ function renderError(err, needsMigration = false) {
   $app.innerHTML = `<div class="panel narrow"><h2>エラーが起きました</h2>
     <p class="muted">${esc(err.message || err)}</p>
     <p>${needsMigration
-      ? "Supabase の SQL Editor で <code>supabase/migrations/</code> の中のSQL（002〜004）を実行してください。"
+      ? "Supabase の SQL Editor で <code>supabase/migrations/</code> の中のSQL（002〜005）を実行してください。"
       : "Supabase の SQL（supabase/schema.sql）を実行済みか確認してください。"}</p></div>`;
 }
 
@@ -469,6 +488,19 @@ function openRoomPicker(room) {
 }
 
 // ---------------- キャラ閲覧ページ ----------------
+// 整理用メモ（左）と YouTube（右）
+function memoVideoHtml(c) {
+  const vids = (c.youtube_urls || []).map((u) => ({ u, id: youtubeId(u) })).filter((v) => v.id);
+  if (!c.memo && !vids.length) return "";
+  return `<div class="cp-row ${c.memo && vids.length ? "two" : ""}">
+    ${c.memo ? `<section><h3>整理用メモ</h3><div class="memo">${esc(c.memo)}</div></section>` : ""}
+    ${vids.length ? `<section><h3>動画</h3><div class="yt-list">${vids.map((v) =>
+      `<a class="yt" href="https://www.youtube.com/watch?v=${v.id}" target="_blank" rel="noopener noreferrer" title="YouTubeで開く">
+        <img src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="YouTube動画" loading="lazy">
+        <span class="yt-play">▶</span></a>`).join("")}</div></section>` : ""}
+  </div>`;
+}
+
 function renderCharaPage(id) {
   const c = state.characters.find((x) => x.id === id);
   if (!c) {
@@ -517,7 +549,8 @@ function renderCharaPage(id) {
             `<button class="cp-thumb ${i === 0 ? "active" : ""}" data-src="${esc(u)}"><img src="${esc(u)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
           <div class="cp-image">${imgs[0] ? `<img id="cp-main" src="${esc(imgs[0])}" alt="${esc(c.name)}">`
             : `<span class="noimg big">${esc(c.name.slice(0, 1))}</span>`}</div>
-          ${c.catchphrase ? `<div class="cp-catch">${esc(c.catchphrase)}</div>` : ""}
+          ${c.catchphrase ? `<div class="cp-catch">${c.catchphrase.split(/\n/).map((l) => l.trim()).filter(Boolean)
+            .map((l) => `<span class="cp-catch-line">${esc(l)}</span>`).join("")}</div>` : ""}
         </div>
 
         <div class="cp-info">
@@ -532,11 +565,12 @@ function renderCharaPage(id) {
             ${c.tags?.length ? pill("タグ", `<div class="chips">${c.tags.map((t) => `<button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>`) : ""}
           </div>
           ${c.profile ? `<div class="cp-profile">${esc(c.profile)}</div>` : ""}
+          <hr class="cp-rule">
         </div>
       </div>
 
+      ${memoVideoHtml(c)}
       <section class="cp-more">
-        ${c.memo ? `<h3>整理用メモ</h3><div class="memo">${esc(c.memo)}</div>` : ""}
         <h3>その他の情報</h3>
         <dl class="info">
           ${c.scenarios?.length ? `<dt>通過シナリオ</dt><dd><ul class="scenarios">${c.scenarios.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></dd>` : ""}
@@ -650,11 +684,12 @@ function openForm(c) {
     <label>出身・所属<input name="origin" value="${v("origin")}"></label>
     <label>誕生日<input name="birthday" value="${v("birthday")}" placeholder="例: 6/1"></label>
     <label>ステータス<select name="status">${STATUSES.map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
-    <label class="full">キャッチコピー（閲覧画面で画像の横に縦書きで表示）<input name="catchphrase" maxlength="60" value="${v("catchphrase")}"></label>
+    <label class="full">キャッチコピー（閲覧画面で画像の横に縦書き。改行するとそこで枠が分かれます）<textarea name="catchphrase" rows="2" maxlength="120">${v("catchphrase")}</textarea></label>
     <label class="full">プロフィール（閲覧画面の上部に表示）<textarea name="profile" rows="5">${v("profile")}</textarea></label>
     <label class="full">タグ（スペースかカンマ区切り）<input name="tags" value="${esc((c.tags || []).join(" "))}" placeholder="例: 探索者 医者 継続中"></label>
     <label class="full">通過シナリオ（1行に1つ）<textarea name="scenarios" rows="3">${esc((c.scenarios || []).join("\n"))}</textarea></label>
     <label class="full">整理用メモ（一覧のカードにも表示）<textarea name="memo" rows="3">${v("memo")}</textarea></label>
+    <label class="full">YouTube動画のURL（1行に1つ。閲覧画面で整理用メモの右に表示）<textarea name="youtube_urls" rows="2" placeholder="https://www.youtube.com/watch?v=...">${esc((c.youtube_urls || []).join("\n"))}</textarea></label>
     <label class="full">ネタバレ防止メモ（閲覧画面でクリックするまで隠れます）<textarea name="spoiler_memo" rows="3">${v("spoiler_memo")}</textarea></label>
     <label>イメージカラー<input type="color" name="color" value="${safeColor(c.color)}"></label>
     <label class="check"><input type="checkbox" name="is_public" ${c.is_public ? "checked" : ""}> ほかのプレイヤーに公開する</label>
@@ -791,11 +826,14 @@ async function saveChara(c, isNew, form, oldRoomIds, imgItems) {
   const f = new FormData(form);
   const nz = (k) => (f.get(k) || "").toString().trim() || null;
   if (!nz("name")) throw new Error("キャラ名を入れてください");
+  const badYt = splitList(f.get("youtube_urls"), /\n/).find((u) => !youtubeId(u));
+  if (badYt) throw new Error(`YouTubeのURLとして読み取れません：${badYt}`);
   const sheets = readSheets(form);
   const row = {
     name: nz("name"), kana: nz("kana"),
     sheets, system: sheets[0].system, sheet_url: sheets.find((s) => s.url)?.url || null,
     age: nz("age"), gender: nz("gender"), occupation: nz("occupation"), height: nz("height"),
+    youtube_urls: splitList(f.get("youtube_urls"), /\n/),
     origin: nz("origin"), birthday: nz("birthday"), status: nz("status") || "生存", catchphrase: nz("catchphrase"),
     tags: [...new Set(splitList(f.get("tags"), /[\s,、，]+/))],
     scenarios: splitList(f.get("scenarios"), /\n/),
