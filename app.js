@@ -95,6 +95,13 @@ sb.auth.onAuthStateChange((_event, session) => {
   if (changed) setTimeout(boot, 0);
 });
 window.addEventListener("hashchange", () => { if (state.profile) render(); });
+// 閲覧ページではキーボードの ← → でも前後のキャラへ
+document.addEventListener("keydown", (e) => {
+  if ($modal.open || e.target.closest?.("input, textarea, select") || e.altKey || e.metaKey || e.ctrlKey) return;
+  const a = e.key === "ArrowLeft" ? document.querySelector(".cp-nav.prev")
+    : e.key === "ArrowRight" ? document.querySelector(".cp-nav.next") : null;
+  if (a) location.hash = a.getAttribute("href");
+});
 
 async function boot() {
   if (!state.session) { renderUserbox(); return renderLogin(); }
@@ -261,6 +268,8 @@ function bindCards($root) {
   $root.querySelectorAll(".card").forEach((el) => el.addEventListener("click", (e) => {
     if (e.target.closest("a, button")) return;
     state.backHash = location.hash || "#/";
+    // 左右ボタンで移動する順番（今見ている一覧の並び）
+    state.navList = [...$root.querySelectorAll(".card")].map((x) => x.dataset.id);
     location.hash = `#/chara/${el.dataset.id}`;
   }));
 }
@@ -470,8 +479,14 @@ function renderCharaPage(id) {
   window.scrollTo(0, 0);
   const mine = c.owner_id === state.profile.id;
   const imgs = imagesOf(c).map(imageUrl);
-  const no = String([...state.characters].sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .findIndex((x) => x.id === c.id) + 1).padStart(3, "0");
+  // 前後のキャラ（一覧の並び順。最後まで行ったら最初に戻る）
+  const visible = new Set(state.characters.map((x) => x.id));
+  const nav = (state.navList || []).filter((x) => visible.has(x));
+  const list = nav.includes(c.id) ? nav : filtered().map((x) => x.id);
+  const idx = list.indexOf(c.id);
+  const prevId = list.length > 1 && idx >= 0 ? list[(idx - 1 + list.length) % list.length] : null;
+  const nextId = list.length > 1 && idx >= 0 ? list[(idx + 1) % list.length] : null;
+  const nameOf = (x) => state.characters.find((y) => y.id === x)?.name || "";
   const color = safeColor(c.color);
   const rows = [["年齢", c.age], ["性別", c.gender], ["身長", c.height], ["職業", c.occupation],
     ["出身・所属", c.origin]].filter(([, v]) => v);
@@ -482,13 +497,15 @@ function renderCharaPage(id) {
   $app.innerHTML = `<div class="cp" style="--accent:${color};--ink:${inkFor(color)}">
     <aside class="cp-strip">
       <div class="cp-avatar">${imgs[0] ? `<img src="${esc(imgs[0])}" alt="">` : `<span>${esc(c.name.slice(0, 1))}</span>`}</div>
-      <div class="cp-no"><small>No.</small><b>${no}</b></div>
       <div class="cp-vname">${esc(c.kana || c.name)}</div>
     </aside>
 
+    ${prevId ? `<a class="cp-nav prev" href="#/chara/${prevId}" title="前のキャラ：${esc(nameOf(prevId))}" aria-label="前のキャラ">‹</a>` : ""}
+    ${nextId ? `<a class="cp-nav next" href="#/chara/${nextId}" title="次のキャラ：${esc(nameOf(nextId))}" aria-label="次のキャラ">›</a>` : ""}
     <div class="cp-body">
       <div class="cp-toolbar">
         <a class="btn ghost small" href="${esc(back)}">← もどる</a>
+        ${idx >= 0 && list.length > 1 ? `<span class="muted small">${idx + 1} / ${list.length}</span>` : ""}
         <span class="spacer"></span>
         ${mine ? `<button class="btn danger ghost small" id="d-del">削除</button>
           <button class="btn primary small" id="d-edit">編集</button>` : ""}
