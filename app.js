@@ -277,7 +277,7 @@ function systemButtons(c, cls = "") {
       ? `<a class="sys-btn ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="キャラシートを開く">${esc(s.system)} ↗</a>`
       : `<span class="sys-btn nolink ${cls}" title="URL未登録">${esc(s.system)}</span>`;
     const pal = s.palette && s.palette.trim()
-      ? `<button type="button" class="pal-btn ${cls}" data-pal-char="${c.id}" data-pal-idx="${i}" title="${esc(s.system)}のチャットパレットをコピー">📋 パレット</button>` : "";
+      ? `<button type="button" class="pal-btn ${cls}" data-pal-char="${c.id}" data-pal-idx="${i}" title="${esc(s.system)}のチャットパレットをコピー">📋 チャパレ</button>` : "";
     return pal ? `<span class="sys-item">${btn}${pal}</span>` : btn;
   }).join("");
 }
