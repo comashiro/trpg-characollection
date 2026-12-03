@@ -270,14 +270,17 @@ function openProfileEdit() {
 }
 
 // ---------------- カード（ホーム・個室で共通） ----------------
-function systemButtons(c, cls = "") {
+// short=true（ホームのカード）ではシステム名を5文字までにして「…」で省略
+function systemButtons(c, cls = "", short = false) {
   return sheetsOf(c).map((s, i) => {
     const url = safeUrl(s.url);
+    const chars = [...s.system];
+    const label = short && chars.length > 5 ? chars.slice(0, 5).join("") + "…" : s.system;
     const btn = url
-      ? `<a class="sys-btn ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="キャラシートを開く">${esc(s.system)} ↗</a>`
-      : `<span class="sys-btn nolink ${cls}" title="URL未登録">${esc(s.system)}</span>`;
+      ? `<a class="sys-btn ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(s.system)}のキャラシートを開く">${esc(label)} ↗</a>`
+      : `<span class="sys-btn nolink ${cls}" title="${esc(s.system)}（URL未登録）">${esc(label)}</span>`;
     const pal = s.palette && s.palette.trim()
-      ? `<button type="button" class="pal-btn ${cls}" data-pal-char="${c.id}" data-pal-idx="${i}" title="${esc(s.system)}のチャットパレットをコピー">📋 チャパレ</button>` : "";
+      ? `<button type="button" class="pal-btn ${cls}" data-pal-char="${c.id}" data-pal-idx="${i}" title="${esc(s.system)}のチャットパレットをコピー"><span class="pal-ico">📋 </span>チャパレ</button>` : "";
     return pal ? `<span class="sys-item">${btn}${pal}</span>` : btn;
   }).join("");
 }
@@ -312,7 +315,7 @@ function cardHtml(c, { removable = false } = {}) {
       ${!c.is_public ? `<span class="private-badge" title="非公開">🔒</span>` : ""}
       ${removable ? `<button class="remove-btn" data-remove="${c.id}" title="この個室から外す">×</button>` : ""}</div>
     <div class="card-body">
-      <div class="sys-list">${systemButtons(c)}</div>
+      <div class="sys-list">${systemButtons(c, "", true)}</div>
       <h3>${esc(c.name)}</h3>
       ${c.profile ? `<p class="memo-line">${esc(c.profile)}</p>` : ""}
       <div class="card-foot"><span class="player">👤 ${esc(c.profiles?.player_name || "")}</span></div>

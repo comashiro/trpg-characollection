@@ -371,3 +371,8 @@ main.wide { max-width: none; padding: 0; }
 .palette-box { grid-column: 1 / -1; }
 .palette-box summary { cursor: pointer; font-size: .8rem; color: var(--muted); padding: 2px 0; }
 .palette-box textarea { margin-top: 6px; font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK JP", monospace; font-size: .85rem; }
+.card .sys-btn, .card .pal-btn { white-space: nowrap; }
+@media (max-width: 500px) {
+  .card .sys-btn, .card .pal-btn { font-size: .66rem; padding: 3px 6px; }
+}
+@media (max-width: 500px) { .card .pal-ico { display: none; } .card .sys-btn, .card .pal-btn { padding: 3px 5px; } }
