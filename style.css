@@ -356,3 +356,18 @@ main.wide { max-width: none; padding: 0; }
 .site-nav { display: inline-flex; gap: 6px; margin-left: 14px; margin-right: auto; vertical-align: middle; }
 .site-nav a { font-size: .85rem; color: var(--muted); text-decoration: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; }
 .site-nav a:hover { color: var(--primary); border-color: var(--primary); }
+
+/* v9: チャットパレット */
+.sys-item { display: inline-flex; align-items: stretch; gap: 0; }
+.sys-item .sys-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pal-btn {
+  font: inherit; font-size: .72rem; font-weight: 600; line-height: 1.4; cursor: pointer;
+  padding: 3px 8px; border-radius: 0 99px 99px 0; border: 1px solid var(--accent, var(--primary));
+  background: var(--surface); color: var(--accent, var(--primary)); white-space: nowrap;
+}
+.pal-btn:hover { background: color-mix(in srgb, var(--accent, var(--primary)) 12%, var(--surface)); }
+.pal-btn.copied { background: var(--accent, var(--primary)); color: #fff; }
+.sys-list.big .pal-btn { font-size: .9rem; padding: 6px 14px; }
+.palette-box { grid-column: 1 / -1; }
+.palette-box summary { cursor: pointer; font-size: .8rem; color: var(--muted); padding: 2px 0; }
+.palette-box textarea { margin-top: 6px; font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK JP", monospace; font-size: .85rem; }

@@ -271,13 +271,38 @@ function openProfileEdit() {
 
 // ---------------- カード（ホーム・個室で共通） ----------------
 function systemButtons(c, cls = "") {
-  return sheetsOf(c).map((s) => {
+  return sheetsOf(c).map((s, i) => {
     const url = safeUrl(s.url);
-    return url
+    const btn = url
       ? `<a class="sys-btn ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="キャラシートを開く">${esc(s.system)} ↗</a>`
       : `<span class="sys-btn nolink ${cls}" title="URL未登録">${esc(s.system)}</span>`;
+    const pal = s.palette && s.palette.trim()
+      ? `<button type="button" class="pal-btn ${cls}" data-pal-char="${c.id}" data-pal-idx="${i}" title="${esc(s.system)}のチャットパレットをコピー">📋 パレット</button>` : "";
+    return pal ? `<span class="sys-item">${btn}${pal}</span>` : btn;
   }).join("");
 }
+
+// チャットパレットをクリップボードへ（ココフォリアなどにそのまま貼れる）
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy"); ta.remove(); return ok;
+  }
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".pal-btn");
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const c = state.characters.find((x) => x.id === b.dataset.palChar);
+  const sheet = c && sheetsOf(c)[+b.dataset.palIdx];
+  if (!sheet?.palette) return;
+  if (await copyText(sheet.palette)) {
+    toast(`${c.name}（${sheet.system}）のチャットパレットをコピーしました`);
+    b.classList.add("copied"); setTimeout(() => b.classList.remove("copied"), 1200);
+  } else toast("コピーできませんでした", true);
+}, true);
 
 function cardHtml(c, { removable = false } = {}) {
   const img = imageUrl(mainImage(c));
@@ -289,7 +314,7 @@ function cardHtml(c, { removable = false } = {}) {
     <div class="card-body">
       <div class="sys-list">${systemButtons(c)}</div>
       <h3>${esc(c.name)}</h3>
-      ${c.memo ? `<p class="memo-line">${esc(c.memo)}</p>` : ""}
+      ${c.profile ? `<p class="memo-line">${esc(c.profile)}</p>` : ""}
       <div class="card-foot"><span class="player">👤 ${esc(c.profiles?.player_name || "")}</span></div>
     </div></article>`;
 }
@@ -643,6 +668,10 @@ function sheetRowHtml(sheet, systems) {
     </div>
     <input class="sys-url" type="url" placeholder="キャラシートURL（https://...）" value="${esc(sheet.url || "")}">
     <button type="button" class="icon-btn sheet-rm" title="この行を削除">×</button>
+    <details class="palette-box" ${sheet.palette ? "" : ""}>
+      <summary>チャットパレット${sheet.palette ? "（登録済み）" : "（任意）"}</summary>
+      <textarea class="sys-palette" rows="6" placeholder="例：\nCCB<=70 【目星】\nCCB<=50 【聞き耳】\n1d100<={SAN} 【SANチェック】">${esc(sheet.palette || "")}</textarea>
+    </details>
   </div>`;
 }
 
@@ -675,7 +704,7 @@ function openForm(c) {
     <label>ふりがな<input name="kana" value="${v("kana")}"></label>
 
     <div class="full sheets-field">
-      <span class="field-label">システム名とキャラシートURL <em>*</em></span>
+      <span class="field-label">システム名・キャラシートURL・チャットパレット <em>*</em></span>
       <div id="sheet-rows">${sheets.map((s) => sheetRowHtml(s, systems)).join("")}</div>
       <button type="button" class="btn small ghost" id="sheet-add">＋ システムを追加</button>
     </div>
@@ -824,10 +853,11 @@ function readSheets(form) {
     const sel = row.querySelector(".sys-sel");
     const system = (sel && sel.value && sel.value !== "__new__" ? sel.value : row.querySelector(".sys-new").value).trim();
     const url = row.querySelector(".sys-url").value.trim();
-    if (!system && !url) continue;
-    if (!system) throw new Error("URLを入れた行にはシステム名も入れてください");
+    if (!system && !url && !row.querySelector(".sys-palette")?.value.trim()) continue;
+    if (!system) throw new Error("URLやチャットパレットを入れた行にはシステム名も入れてください");
     if (url && !safeUrl(url)) throw new Error("キャラシートURLは http(s):// で始めてください");
-    out.push({ system, url: url || null });
+    const palette = row.querySelector(".sys-palette")?.value.replace(/\s+$/, "") || null;
+    out.push({ system, url: url || null, palette });
   }
   if (!out.length) throw new Error("システム名を1つ以上入れてください");
   return out;
